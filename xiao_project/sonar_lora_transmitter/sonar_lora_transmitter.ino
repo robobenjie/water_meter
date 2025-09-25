@@ -1,8 +1,15 @@
-// JSN-SR04T + Grove LoRa E5 Water Level Monitor
+// JSN-SR04T + Grove LoRa E5 Water Level Monitor (Low Power)
 // Sonar: Trig -> D9 (Pin 9), Echo -> D10 (Pin 10)
 // LoRa E5: TX -> D6 (Pin 6), RX -> D7 (Pin 7)
 
 #include <Arduino.h>
+#include "ArduinoLowPower.h"
+
+// Measurement interval (1 minute for water tank monitoring)
+const unsigned long MEASUREMENT_INTERVAL = 60000; // 1 minute (60 seconds)
+
+// Power saving options
+const bool ENABLE_LEDS = false; // Set to true for debugging, false for max battery life
 
 const int trigPin = 9;
 const int echoPin = 10;
@@ -142,57 +149,56 @@ void setup() {
         Serial.println("ERROR: No LoRa E5 module found!");
     }
     
-    // Startup LED sequence
-    for (int i = 0; i < 5; i++) {
-        digitalWrite(LED_BUILTIN, HIGH);
-        delay(100);
-        digitalWrite(LED_BUILTIN, LOW);
-        delay(100);
+    // Startup LED sequence (only if enabled)
+    if (ENABLE_LEDS) {
+        for (int i = 0; i < 5; i++) {
+            digitalWrite(LED_BUILTIN, HIGH);
+            delay(100);
+            digitalWrite(LED_BUILTIN, LOW);
+            delay(100);
+        }
     }
     
     Serial.println("Starting distance measurements...");
 }
 
 void loop() {
-    static unsigned long lastReading = 0;
     static int readingCount = 0;
     
-    unsigned long currentTime = millis();
+    readingCount++;
     
-    // Read and transmit at 5 Hz (every 200ms)
-    if (currentTime - lastReading >= 200) {
-        readingCount++;
+    Serial.print("[Wake #");
+    Serial.print(readingCount);
+    Serial.print("] ");
+    
+    // Take sonar measurement
+    float distance = readDistance();
+    
+    if (distance > 0 && distance < 400) {
+        Serial.print(distance, 2);
+        Serial.println(" cm");
         
-        float distance = readDistance();
+        // Transmit via LoRa if module is ready
+        if (lora_ready) {
+            sendDistanceViaLora(distance);
+        }
         
-        Serial.print("[");
-        Serial.print(currentTime / 1000.0, 3);
-        Serial.print("s] #");
-        Serial.print(readingCount);
-        Serial.print(": ");
-        
-        if (distance > 0 && distance < 400) {
-            Serial.print(distance, 2);
-            Serial.println(" cm");
-            
-            // Transmit via LoRa if module is ready
-            if (lora_ready) {
-                sendDistanceViaLora(distance);
-            }
-            
-            // Single flash for valid reading
+        // Single flash for valid reading (only if enabled)
+        if (ENABLE_LEDS) {
             digitalWrite(LED_BUILTIN, HIGH);
             delay(20);
             digitalWrite(LED_BUILTIN, LOW);
-        } else {
-            Serial.println("Out of range");
-            
-            // Send error code via LoRa
-            if (lora_ready) {
-                sendDistanceViaLora(-1.0); // Send -1 for error
-            }
-            
-            // Double flash for error
+        }
+    } else {
+        Serial.println("Out of range");
+        
+        // Send error code via LoRa
+        if (lora_ready) {
+            sendDistanceViaLora(-1.0); // Send -1 for error
+        }
+        
+        // Double flash for error (only if enabled)
+        if (ENABLE_LEDS) {
             for (int i = 0; i < 2; i++) {
                 digitalWrite(LED_BUILTIN, HIGH);
                 delay(50);
@@ -200,9 +206,15 @@ void loop() {
                 delay(50);
             }
         }
-        
-        lastReading = currentTime;
     }
     
-    delay(10);
+    Serial.print("Going to sleep for ");
+    Serial.print(MEASUREMENT_INTERVAL / 1000);
+    Serial.println(" seconds...");
+    Serial.flush(); // Make sure all serial data is sent before sleep
+    
+    // Enter low power sleep for the measurement interval
+    LowPower.sleep(MEASUREMENT_INTERVAL);
+    
+    Serial.println("Wake up!");
 }
